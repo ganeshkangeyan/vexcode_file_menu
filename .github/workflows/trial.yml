@@ -1,0 +1,38 @@
+# Trial: can the VEXcode tests run on GitHub's computers?
+# Runs only on this branch: the 3 "about" tests on V5. Safe to delete.
+name: Trial run
+
+on:
+  push:
+    branches: [trial/github-actions]
+
+permissions:
+  contents: read
+
+jobs:
+  about-v5:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      SITES: v5
+      MARKERS: about
+      BROWSER: chromium
+      VEX_SLOWMO: "1"
+      PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q -r requirements.txt
+      - run: python -m playwright install chromium
+      - run: python tools/run_ci.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: reports/
+          retention-days: 7
