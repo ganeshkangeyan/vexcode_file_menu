@@ -24,8 +24,8 @@ Playwright DOM inspection on 2026-08-23. Key findings:
                    SVG <foreignObject> -- confirmed reachable via
                    page.evaluate() in the main frame context.
 
-The category tabs and card count differ per product and come from the
-SiteConfig (sites.py); everything else here is the same on every product.
+The tabs and examples differ per product and project type; they are compared
+with the lists recorded from production (tests/fixtures/<site>/examples*.json).
 """
 import re
 
@@ -38,17 +38,22 @@ from sites import SiteConfig
 _NOTE_NAME_RE = re.compile(r"^Project(?: Name)?:[ \t]*\n?[ \t]*(\S[^\n]*?)[ \t]*$", re.MULTILINE)
 
 
-class OpenExamplesPage(BasePage):
-    BLOCKS_TITLE_TEXT = "Choose a Blocks example project"
+TITLES = {kind: f"Choose a {name} example project"
+          for kind, name in (("blocks", "Blocks"), ("python", "Python"), ("cpp", "C++"))}
 
-    def __init__(self, page: Page, site: SiteConfig):
+
+class OpenExamplesPage(BasePage):
+    """The examples of one project type: "blocks", "python" or "cpp"."""
+
+    def __init__(self, page: Page, site: SiteConfig, kind: str = "blocks"):
         super().__init__(page)
         self.site = site
+        self.kind = kind
 
     @property
     def title(self):
         # Confirmed: <span class="title">Choose a Blocks example project</span>
-        return self.page.locator("span.title", has_text=self.BLOCKS_TITLE_TEXT)
+        return self.page.locator("span.title", has_text=TITLES[self.kind])
 
     @property
     def back_button(self):
@@ -73,9 +78,8 @@ class OpenExamplesPage(BasePage):
 
     def expect_visible(self):
         expect(self.title).to_be_visible(timeout=10000)
-        # Brief pause so the full grid renders and is visible to a human
-        # watching the headed browser, not just confirmed present in the DOM.
-        self.page.wait_for_timeout(800)
+        expect(self.project_cards.first).to_be_visible(timeout=15000)
+        self.pause_for_viewer(800)
 
     def expect_not_visible(self):
         expect(self.title).not_to_be_visible(timeout=10000)
@@ -84,13 +88,7 @@ class OpenExamplesPage(BasePage):
         """Click the Back button -- closes the examples browser."""
         self.back_button.click()
         self.expect_not_visible()
-        self.page.wait_for_timeout(500)
-
-    def expect_all_category_tabs_present(self):
-        """Assert every category tab this product has is visible in the filter bar."""
-        for name in self.site.example_categories:
-            expect(self.category_tab(name)).to_be_visible(timeout=5000), \
-                f"Category tab '{name}' not visible in the filter bar"
+        self.pause_for_viewer(500)
 
     def click_category(self, name: str):
         """Click a category filter tab and wait for the card list to update."""
@@ -99,12 +97,7 @@ class OpenExamplesPage(BasePage):
         expect(
             self.filterbar.locator(".filterbutton.active", has_text=re.compile(f"^{re.escape(name)}$"))
         ).to_be_visible(timeout=5000)
-        # Pause so a human watching the headed browser can actually see the
-        # grid change from one category to the next -- the default slow_mo
-        # delay (see conftest.py) applies before each Playwright action, not
-        # after the resulting UI update settles, so without this the grid
-        # can flip faster than it's readable.
-        self.page.wait_for_timeout(800)
+        self.pause_for_viewer(800)   # so a person can see the grid change
 
     def visible_card_count(self) -> int:
         # The grid shows "Loading..." for a moment after switching tabs --
@@ -151,7 +144,7 @@ class OpenExamplesPage(BasePage):
     def template_names(self) -> set:
         """Names of the examples under the Templates tab ("" set if the
         product has no Templates tab). Leaves the "All" tab selected."""
-        if "Templates" not in self.site.example_categories:
+        if "Templates" not in self.tab_names():
             return set()
         self.click_category("Templates")
         self.visible_card_count()  # wait for the grid
@@ -179,9 +172,9 @@ class OpenExamplesPage(BasePage):
 
     def open_project_by_index(self, index: int) -> str:
         """Capture the card's name label, visually highlight it and pause
-        so it's identifiable in a headed run, click it to open the
-        project, wait for the examples browser to close, and return the
-        captured name.
+        so it's identifiable in a headed run, click it, and return
+        the captured name. With unsaved changes "Save now?" comes next, so
+        the caller checks what happens after the click.
 
         With up to ~90 cards on screen, "click the Nth one" is otherwise
         impossible for a human watching the browser to follow -- the
@@ -196,16 +189,9 @@ class OpenExamplesPage(BasePage):
         card.evaluate(
             "el => { el.style.outline = '6px solid red'; el.style.outlineOffset = '-3px'; }"
         )
-        self.page.wait_for_timeout(1500)
+        self.pause_for_viewer(1500)
 
         card.click()
-        self.expect_not_visible()
-        # Pause after the project has actually loaded, not just before the
-        # click -- without this the test raced straight into the next
-        # assertions the instant the examples screen closed, giving no
-        # time to actually read the toolbar project name or see the
-        # yellow workspace note before the test moved on.
-        self.page.wait_for_timeout(2000)
         return name
 
     def get_yellow_note_project_name(self) -> str:
@@ -234,3 +220,7 @@ class OpenExamplesPage(BasePage):
             "'Project Name: {name}') after opening an example, but the textarea "
             "was empty or missing that format."
         )
+
+    def choose_project(self, n: int = 0) -> str:
+        """Click the n-th example that isn't a Template. Returns its name."""
+        return self.open_project_by_index(self.index_of_nth_project(n))

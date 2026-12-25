@@ -38,11 +38,15 @@ pipeline {
         choice(name: 'BROWSER', choices: ['chromium', 'msedge'],
                description: 'Firefox is not offered: VEXcode itself refuses to run in Firefox.')
         string(name: 'MARKERS', defaultValue: '',
-               description: "Optional pytest -m expression to run a subset, e.g. 'save or save_as'. Markers: new_project, unsaved_changes, open, open_recent, open_examples, save, save_as, whats_new, about. Empty = everything.")
+               description: "Optional pytest -m expression to run a subset, e.g. 'save or save_as'. Markers: menu, new_project, unsaved_changes, open, open_recent, open_examples, save, save_as, whats_new, about. Empty = everything.")
+        choice(name: 'PROJECT', choices: ['all', 'blocks', 'python', 'cpp', 'python,cpp'],
+               description: 'Project type to test.')
+        string(name: 'CASES', defaultValue: '', description: 'Optional: only these test case IDs, e.g. FT-05,FT-09a. See TEST_CASES.md.')
+        string(name: 'SKIP_CASES', defaultValue: '', description: 'Optional: leave these test case IDs out.')
     }
 
     options {
-        timeout(time: 5, unit: 'HOURS')   // a full 5-site run takes ~1.5 h
+        timeout(time: 5, unit: 'HOURS')   // Python + C++ on 4 sites take ~25 min; Blocks on V5 ~6 min
         disableConcurrentBuilds()          // two runs on one agent overload it
         buildDiscarder(logRotator(numToKeepStr: '30'))
     }
@@ -80,7 +84,7 @@ pipeline {
             steps {
                 script {
                     // Parameters reach tools/run_ci.py as env vars (SITES,
-                    // TEST_URL, BROWSER, MARKERS) -- no shell quoting needed.
+                    // TEST_URL, BROWSER, MARKERS, PROJECT, ...) -- no shell quoting needed.
                     int rc = isUnix()
                         ? sh(returnStatus: true, script: 'xvfb-run -a --server-args="-screen 0 1920x1080x24" .venv/bin/python tools/run_ci.py')
                         : bat(returnStatus: true, script: '.venv\\Scripts\\python tools\\run_ci.py')
