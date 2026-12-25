@@ -175,6 +175,9 @@ def test_closing_the_tab(file_menu, kind, state):
     if state == "saved":
         file = file_menu.save("Closed Tab")
         file_menu.expect_file(file, content)
+        # VEXcode often writes a second time just after the first "Saved", for
+        # about 30 ms, and rightly asks if the tab closes during that.
+        file_menu.page.wait_for_timeout(1000)
     page, asked = file_menu.page, []
     page.on("dialog", lambda d: (asked.append(d.type), d.dismiss()))     # dismiss = stay on the page
     page.close(run_before_unload=True)
