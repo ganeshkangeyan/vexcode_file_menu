@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from kinds import all_kinds, change, text_kinds
+from kinds import all_kinds, blocks_kind, change, text_kinds
 from pages.browser_files import CANCEL
 from sites import site_by_name
 
@@ -249,6 +249,20 @@ def test_change_an_opened_file(file_menu, site, kind):
         file_menu.write_now()       # by itself it takes about a minute: FT-06 covers that
     file_menu.expect_file(name + site.extensions[kind], content, 15)
     file_menu.expect_save_windows(0)
+
+
+@pytest.mark.case("FT-59")
+@blocks_kind
+@pytest.mark.known_bug("The opened blocks jump under the block list and stay there", site="123")
+def test_opened_blocks_are_not_under_the_block_list(file_menu, kind):
+    """FT-59: the blocks of an opened project are next to the block list, not
+    hidden under it."""
+    file_menu.start(kind)
+    name, sample = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, sample, kind)
+    file_menu.page.wait_for_timeout(2500)       # they jump after about a second
+    assert not file_menu.blocks_are_hidden(), "The first block is under the block list"
 
 
 @pytest.mark.case("FT-41")

@@ -1,6 +1,6 @@
 # File Menu — Test Cases
 
-83 cases in this repo. Each runs for the project types ticked below, on every
+84 cases in this repo. Each runs for the project types ticked below, on every
 product that has that type: V5, IQ and EXP (Blocks, Python, C++), GO (Blocks,
 Python) and 123 (Blocks). A case that changes the project type counts as the
 type it starts in. "—" means the case doesn't apply to that type.
@@ -8,8 +8,7 @@ type it starts in. "—" means the case doesn't apply to that type.
 Run one case with `pytest --cases=FT-05`, one type with `pytest --project=python`.
 
 **Verified:** the Python and C++ cases on V5, IQ, EXP and GO on 2026-12-24, the
-Blocks cases on V5 on 2026-12-25. Blocks on IQ, EXP, GO and 123 has not been run
-yet in this form.
+Blocks cases on V5, IQ, EXP, GO and 123 on 2026-12-25.
 
 ## Automated
 
@@ -83,6 +82,7 @@ yet in this form.
 | FT-13 | a file with the right extension but other content shows "Unsupported project"; the current work stays. | ✅ | ✅ | ✅ | `test_open_not_a_project` |
 | FT-14 | cancelling the open window leaves the saved project as it was. | ✅ | ✅ | ✅ | `test_cancel_open` |
 | FT-15 | a change to an opened project is saved in that same file, without a save window. | ✅ | ✅ | ✅ | `test_change_an_opened_file` |
+| FT-59 | ❌ the blocks of an opened project are next to the block list, not hidden under it. **Known VEXcode bug, 123 only:** The opened blocks jump under the block list and stay there | ✅ | — | — | `test_opened_blocks_are_not_under_the_block_list` |
 | FT-41 | the project's devices and its slot are saved with it. A new project is back in slot 1. | ✅ | ✅ | ✅ | `test_devices_and_slot_are_kept` |
 | FT-42 | a project with 5,000 extra lines opens complete and saves changes. | — | ✅ | ✅ | `test_open_5000_lines` |
 | FT-43 | an empty file, half a project and a .txt note show "might be corrupt"; the current work stays. | ✅ | ✅ | ✅ | `test_open_damaged_file` |
@@ -186,6 +186,7 @@ Blocks version: a Blocks project has no code to type.
 | FT-32 | **A later save that fails still shows "Saved".** File read-only or drive removed: no message, and the work is not in the file. |
 | FT-23 | **"Saved" appears before the change is in the file:** about 5 seconds early in a text project, about 55 seconds in a Blocks project. If the browser or PC stops in that time, the change is not in the file. Ctrl+S writes at once. |
 | FT-58 | Blocks: change a saved project and click New within about half a second. The new, never-saved project is labelled "Saved" about a second later. "Save now?" is still asked, so no work is lost. |
+| FT-59 | **123: an opened project or example is hidden under the block list.** The blocks appear in the right place, then jump left after about a second and stay under the list until the user scrolls. Seen at 1366x768, 1600x900 and 1920x1080. |
 | FT-34 | Ctrl+S twice quickly on a new project asks for two save windows (IQ, EXP, GO). Needs a check by hand. |
 | FT-16d | "No Recent Projects" is not greyed out; clicking it does nothing. |
 | FT-21 | About shows "© 2025". |

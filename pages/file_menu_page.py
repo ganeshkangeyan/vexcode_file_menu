@@ -492,22 +492,25 @@ class FileMenuPage(BasePage):
         self.page.mouse.click(box["x"] + box["width"] * 0.75, box["y"] + box["height"] * 0.7)
 
     def edit(self):
-        """Change the project: a new comment line, or one more "when started"
-        block. Returns the project's new content."""
+        """Change the project: a new comment line, or one more block. Returns
+        the project's new content."""
         self._edits += 1
         if self.is_text():
             self.type_code(f"{COMMENT[self.kind]}change {self._edits}")
         else:
             before = len(self.content())
-            self._duplicate_first_hat()
-            self._drop_duplicate()
-            wait_until(lambda: len(self.content()) > before, 5, "The duplicated block didn't appear")
+            if self._duplicate_first_hat():
+                self._drop_duplicate(before)
+            else:
+                self._drag_block_from_list()
+            wait_until(lambda: len(self.content()) > before, 5, "The new block didn't appear")
         return self.content()
 
-    def _drop_duplicate(self):
+    def _drop_duplicate(self, before: int):
         """A duplicated block follows the mouse until the next click. Click
         only once it does: a click that comes too early leaves the block on
-        the mouse, and the next click outside the workspace deletes it."""
+        the mouse, and the next click outside the workspace deletes it. (If
+        VEXcode redraws at that moment the copy is put down by itself.)"""
         box = self.page.locator(".blocklySvg").first.bounding_box()
         x, y = box["x"] + box["width"] * 0.75, box["y"] + box["height"] * 0.7
         moving = self.page.locator(".blocklyDragging")
@@ -516,19 +519,48 @@ class FileMenuPage(BasePage):
             self.page.mouse.move(x - 20, y - 20)
             self.page.mouse.move(x, y)
             return moving.count() > 0
-        wait_until(follows, 5, "The duplicated block didn't follow the mouse")
+        try:
+            wait_until(follows, 3, "The duplicated block didn't follow the mouse")
+        except AssertionError:
+            if len(self.content()) > before:
+                return
+            raise
         self.page.mouse.click(x, y)
         wait_until(lambda: moving.count() == 0, 5, "The duplicated block didn't drop")
 
-    def _duplicate_first_hat(self):
+    def _drag_block_from_list(self):
+        """Drag the first block of the block list to an empty spot."""
+        block = self.page.locator(".blocklyFlyout .blocklyDraggable .blocklyText").first.bounding_box()
+        box = self.page.locator(".blocklySvg").first.bounding_box()
+        self.page.mouse.move(block["x"] + 5, block["y"] + block["height"] / 2)
+        self.page.mouse.down()
+        self.page.mouse.move(box["x"] + box["width"] * 0.75, box["y"] + box["height"] * 0.7, steps=12)
+        self.page.mouse.up()
+
+    def blocks_are_hidden(self) -> bool:
+        """The project's first block lies under the block list."""
+        return self.page.evaluate("""() => {
+            const first = Blockly.getMainWorkspace().getTopBlocks(true)[0].getSvgRoot().getBoundingClientRect();
+            return first.left < document.querySelector('.blocklyFlyout').getBoundingClientRect().right;
+        }""")
+
+    def _duplicate_first_hat(self) -> bool:
+        """Right-click "when started" > Duplicate. False if that can't be
+        done: some examples don't allow it for that block (GO), and on 123
+        an opened project lies under the block list (FT-59)."""
         # Just after the workspace appears, it can redraw and close the
         # right-click menu before the click lands -- then right-click again.
         for attempt in range(3):
-            self.page.get_by_text("when started", exact=True).first.click(button="right")
             try:
+                self.page.get_by_text("when started", exact=True).first.click(button="right", timeout=3000)
                 self.page.locator(".blocklyMenuItem", has_text="Duplicate").first.click(timeout=3000)
-                return
+                return True
             except PlaywrightTimeoutError:
+                if self.blocks_are_hidden():
+                    return False
+                if self.page.locator(".blocklyMenuItem").count():    # a menu without Duplicate
+                    self.page.keyboard.press("Escape")
+                    return False
                 if attempt == 2:
                     raise
 

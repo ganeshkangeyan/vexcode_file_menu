@@ -230,8 +230,8 @@ The repo has a ready `Jenkinsfile`. It sets up Python and calls
 The schedule is weekday nights around 1 AM (`cron('H 1 * * 1-5')`) with the
 defaults, so all five production sites in Chromium. The
 Python and C++ tests of V5, IQ, EXP and GO take about 25 minutes (measured
-2026-12-24); the Blocks tests add about 6 minutes on V5 (the other
-products have not been timed yet).
+2026-12-24); the Blocks tests add 6 to 10 minutes per product (all five
+measured 2026-12-25).
 
 ### Results
 

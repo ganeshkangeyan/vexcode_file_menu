@@ -166,7 +166,8 @@ def _site_has(site: SiteConfig, feature: str) -> bool:
 def _apply_markers(request):
     """requires(...) skips a test on products without that feature.
     known_bug(...) marks a problem reported to VEX: the test is expected to
-    fail, and the run turns red when it starts to pass (the bug is fixed)."""
+    fail, and the run turns red when it starts to pass (the bug is fixed).
+    With site="123" it is expected to fail only on that product."""
     if "base_url" not in request.fixturenames:
         return
     node, site = request.node, request.getfixturevalue("site")
@@ -175,7 +176,8 @@ def _apply_markers(request):
             if not _site_has(site, feature):
                 pytest.skip(f"{site.product} has no {feature}")
     for m in node.iter_markers("known_bug"):
-        node.add_marker(pytest.mark.xfail(reason=m.args[0], strict=True, raises=AssertionError))
+        if m.kwargs.get("site", site.key) == site.key:
+            node.add_marker(pytest.mark.xfail(reason=m.args[0], strict=True, raises=AssertionError))
 
 
 @pytest.fixture(scope="session")
