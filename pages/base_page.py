@@ -7,10 +7,29 @@ are text-based (get_by_text / get_by_role with accessible name). This is the
 most stable option available without instrumentation from the VEX team. If
 they ever add data-testid hooks, swap these for page.get_by_test_id(...).
 """
+import time
+
 from playwright.sync_api import Page, expect
 
 
+def wait_until(check, timeout: float = 10.0, message="", interval: float = 0.1):
+    """Repeat `check` until it's true, and return its value. After `timeout`
+    seconds the test fails with `message` (text, or a function returning it)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > deadline:
+            raise AssertionError(message() if callable(message) else message or "Condition not met in time")
+        time.sleep(interval)
+
+
 class BasePage:
+    # Pauses that only help a person watching. Off in unattended runs
+    # (VEX_SLOWMO=1) -- set by conftest.py.
+    watching = True
+
     # The "VEXcode V5 - What's New" dialog can appear automatically on load
     # (gated by a `v5version` localStorage flag -- shows once per new
     # version/fresh profile). It's the exact same dialog as File > What's
@@ -25,6 +44,10 @@ class BasePage:
     def __init__(self, page: Page):
         self.page = page
 
+    def pause_for_viewer(self, ms: int):
+        if self.watching:
+            self.page.wait_for_timeout(ms)
+
     def highlight_and_click(self, locator, color: str = "red", pause_ms: int = 400, timeout=None):
         """Click `locator`, but first draw a thick colored outline around it
         and pause briefly so a human watching a headed/--slowmo run (or a
@@ -34,6 +57,9 @@ class BasePage:
         after the click, and nothing here changes what gets clicked or when
         Playwright considers the action complete.
         """
+        if not self.watching:
+            locator.click(timeout=timeout)
+            return
         try:
             locator.evaluate(
                 "(el, color) => { el.dataset.vexPrevOutline = el.style.outline;"
@@ -85,3 +111,16 @@ class BasePage:
         self.auto_dismiss_whats_new()
         # 60s: confirmed (2026-11-25, 123) that a slow load can take over 30s.
         expect(self.page.get_by_text("File", exact=True)).to_be_visible(timeout=60000)
+
+    def close_startup_whats_new(self):
+        """Wait for the What's New popup a new browser profile always gets and
+        let the auto-close shut it before the first test: closing it later
+        also closes the menu a test has just opened. VEXcode writes
+        "<product>version" to local storage when it shows the popup."""
+        try:
+            self.page.wait_for_function(
+                "() => Object.keys(localStorage).some(k => /version$/i.test(k))", timeout=30000)
+        except Exception:
+            return      # not shown in this version
+        expect(self.whats_new_popup).to_be_hidden(timeout=15000)
+        self.page.wait_for_timeout(500)

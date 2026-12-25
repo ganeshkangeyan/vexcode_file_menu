@@ -1,148 +1,297 @@
-"""
-Regression tests: File > Open.
+"""File > Open. The files are real projects saved from VEXcode
+(tests/fixtures/<site>/), and every test compares the whole project."""
+import json
 
-Mechanism (confirmed against the live app, same investigation approach as
-Save -- see pages/save_mock.py): File > Open calls
-window.showOpenFilePicker(), the browser's native, un-automatable OS file
-picker. Intercepted the same way Save is, via open_mock (pages/open_mock.py)
-installed in the file_menu fixture (conftest.py).
-
-Fixtures: one real project file per project type the product supports,
-exported from the app itself (not hand-crafted), so opening them exercises
-the real JSON project envelope format (mode/textContent-or-workspace/
-robotConfig/etc.), not a guessed shape. They live in tests/fixtures/<site>/
-and are listed per site in sites.py -- e.g. for V5:
-  - Printing Lines and Shapes.v5blocks
-  - Changing Velocities.v5python
-  - Complex Decisions (AND OR NOT).v5cpp
-Each product only accepts its own extensions (.123blocks, .goblocks,
-.iqpython, ...) -- a V5 file is "Unsupported project" on IQ.
-
-Test cases, matching the plan confirmed with the user before writing any of
-this:
-  1. Opening each fixture loads it correctly -- project name, save status,
-     mode, AND the exact content (not a substring, the whole file) matches
-     what was in the fixture. See "Exact-content verification" below for
-     why this needed live investigation before it could be written.
-  2. Opening unsupported/garbage content shows the real "Unsupported
-     project" error dialog and leaves the current project alone.
-  3. Cancelling the native picker (no file configured in open_mock) is a
-     no-op -- current project stays exactly as it was.
-  4. Opening while there are unsaved changes shows the same "Save now?"
-     prompt as New Blocks/Text Project (shared UnsavedChangesDialog); after
-     resolving it (Discard here), the Open proceeds and the requested file
-     loads -- verified with the same exact-content check as a plain open.
-
-Exact-content verification
----------------------------
-A first version of these tests only checked that one marker string (e.g.
-one line of a fixture's code) was visible somewhere on the page. That's
-weak: it doesn't rule out stale/wrong content that happens to still
-contain that one line, and for the Blocks fixture the "unique text" was a
-Blockly workspace *comment*, whose on-canvas visibility (collapsed vs.
-expanded) was never actually confirmed live -- it could have been silently
-asserting nothing useful.
-
-Investigated live against the real app (via Chrome) to find something
-stronger:
-  - Blocks: `Blockly.getMainWorkspace()` is a real global on this app, and
-    `Blockly.Xml.workspaceToDom()` + `domToText()` -- the same
-    serialization the app's own Save flow uses -- gives back the exact
-    loaded workspace XML. So the loaded block-type sequence can be
-    compared directly against the fixture's own workspace XML.
-  - Text (Python/C++): confirmed live there's no `window.monaco` (or any
-    other global handle) exposed on this app, and Monaco's DOM is
-    virtualized (only currently-scrolled-into-view lines exist as text
-    nodes), so page-text scraping can only ever see a fragment. The
-    reliable path in Playwright is Ctrl+A + Ctrl+C +
-    `navigator.clipboard.readText()` (needs the clipboard permissions
-    granted in conftest.py) -- gives back the full, exact editor text.
-
-Both are implemented as `FileMenuPage.get_blocks_workspace_xml()` /
-`get_editor_full_text()` -- see file_menu_page.py for the full detail.
-"""
 import pytest
 
-from pages import open_mock
+from kinds import all_kinds, change, text_kinds
+from pages.browser_files import CANCEL
+from sites import site_by_name
 
 pytestmark = pytest.mark.open
 
-GARBAGE_CONTENT = '{"not": "a real vexcode project"}'
+
+@pytest.mark.case("FT-09h")
+@all_kinds
+def test_open_from_untouched_project(file_menu, kind):
+    """FT-09h: Open on an untouched new project asks nothing and loads the file."""
+    file_menu.start(kind)
+    name, content = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, content, kind)
+    file_menu.expect_open_windows(1)
 
 
-# --- Successful opens, one per project type -------------------------------
+@pytest.mark.case("FT-09a")
+@all_kinds
+def test_unsaved_open_save(file_menu, kind):
+    """FT-09a: unsaved project > Open > Save: it is saved, then the file opens."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    mine = file_menu.file_name("Mine")
+    name, sample = file_menu.have_file(kind)
+    file_menu.files.next_save(mine)
+    file_menu.choose("Open")
+    file_menu.prompt.expect_visible()
+    file_menu.expect_open_windows(0)
+    file_menu.prompt.save()
+    file_menu.expect_opened(name, sample, kind)
+    file_menu.expect_file(mine, content)
 
-@pytest.mark.parametrize("mode", [
-    "blocks",
-    pytest.param("python", marks=pytest.mark.requires("python")),
-    pytest.param("cpp", marks=pytest.mark.requires("cpp")),
+
+@pytest.mark.case("FT-09b")
+@all_kinds
+def test_unsaved_open_discard(file_menu, kind):
+    """FT-09b: unsaved project > Open > Discard: the file opens, nothing is saved."""
+    file_menu.start(kind)
+    file_menu.edit()
+    name, sample = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.prompt.expect_visible()
+    file_menu.prompt.discard()
+    file_menu.expect_opened(name, sample, kind)
+    file_menu.expect_save_windows(0)
+
+
+@pytest.mark.case("FT-09c")
+@all_kinds
+def test_unsaved_open_save_cancel_open(file_menu, kind):
+    """FT-09c: unsaved > Open > Save, then cancel the open window: the project
+    is saved and stays."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file = file_menu.file_name("Mine")
+    file_menu.files.next_save(file)
+    file_menu.choose("Open")
+    file_menu.prompt.expect_visible()
+    file_menu.prompt.save()
+    file_menu.expect_open_windows(1)
+    file_menu.expect_saved_as("Mine")
+    file_menu.expect_content(content)
+    file_menu.expect_file(file, content)
+
+
+@pytest.mark.case("FT-09d")
+@all_kinds
+def test_unsaved_open_discard_cancel_open(file_menu, kind):
+    """FT-09d: unsaved > Open > Discard, then cancel the open window: the
+    work is still there."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.choose("Open")
+    file_menu.prompt.expect_visible()
+    file_menu.prompt.discard()
+    file_menu.expect_open_windows(1)
+    file_menu.expect_unsaved(content)
+
+
+@pytest.mark.case("FT-09e")
+@all_kinds
+def test_unsaved_open_save_cancel_save(file_menu, kind):
+    """FT-09e: unsaved > Open > Save, then cancel the save window: the open
+    window doesn't appear and the work is still there."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.have_file(kind)
+    file_menu.files.next_save(CANCEL)
+    file_menu.choose("Open")
+    file_menu.prompt.expect_visible()
+    file_menu.prompt.save()
+    file_menu.expect_save_windows(1)
+    file_menu.page.wait_for_timeout(1000)
+    file_menu.expect_open_windows(0)
+    file_menu.expect_unsaved(content)
+
+
+@pytest.mark.case("FT-09f")
+@all_kinds
+def test_saved_open_is_direct(file_menu, kind):
+    """FT-09f: saved project > Open: straight to the open window, no question."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file = file_menu.save("Mine")
+    name, sample = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, sample, kind)
+    file_menu.expect_open_windows(1)
+    file_menu.expect_file(file, content)
+
+
+@pytest.mark.case("FT-09g")
+@all_kinds
+def test_saved_and_changed_open_is_direct(file_menu, kind):
+    """FT-09g: saved, then changed > Open: no question, and the change is in
+    the first file."""
+    file_menu.start(kind)
+    file_menu.edit()
+    file = file_menu.save("Mine")
+    content = file_menu.edit()
+    name, sample = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, sample, kind)
+    file_menu.expect_file(file, content, why="The change before Open was lost")
+
+
+@pytest.mark.parametrize("start, to", [
+    change("python", "cpp", "FT-10"), change("cpp", "python", "FT-10"),
+    change("python", "blocks", "FT-11"), change("cpp", "blocks", "FT-11"),
+    change("blocks", "python", "FT-11"), change("blocks", "cpp", "FT-11"),
 ])
-def test_open_project_loads_fixture(file_menu, site, mode):
-    fixture = site.fixture(mode)
-    content = fixture.read_text(encoding="utf-8")
-    open_mock.set_file(file_menu.page, fixture.name, content)
-
-    dialog = file_menu.open_project()
-    assert dialog is None, (
-        "Expected File > Open to proceed directly (no unsaved changes on a "
-        "fresh project) but got the Save/Discard prompt instead"
-    )
-
-    file_menu.expect_project_opened(fixture.stem, mode)
-
-    # Exact-content check: the full Blockly block sequence (blocks) or the
-    # full editor text via clipboard (python/cpp) must match the fixture --
-    # not just "some blocks"/a marker line.
-    file_menu.expect_content_matches_fixture(content, mode)
-
-    calls = open_mock.get_calls(file_menu.page)
-    assert len(calls) == 1
+def test_open_another_project_type(file_menu, start, to):
+    """FT-10, FT-11: opening a file of another project type switches the
+    editor to that type."""
+    file_menu.start(start)
+    name, content = file_menu.have_file(to)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, content, to)
 
 
-# --- Error / edge cases -----------------------------------------------------
-
-def test_open_unsupported_project_shows_error_and_leaves_project_untouched(file_menu, site):
-    open_mock.set_file(file_menu.page, f"garbage{site.extensions['blocks']}", GARBAGE_CONTENT)
-
-    dialog = file_menu.open_project()
-    assert dialog is None
-
-    file_menu.expect_unsupported_project_error()
-    file_menu.dismiss_unsupported_project_error()
-
-    # Current project (a fresh default Blocks project) should be untouched.
-    file_menu.expect_blocks_mode()
-
-
-def test_open_cancel_leaves_project_untouched(file_menu):
-    # No file configured in open_mock -- the fake picker rejects with
-    # AbortError, exactly like a real user closing the native dialog
-    # without picking anything.
-    dialog = file_menu.open_project()
-    assert dialog is None
-
-    # No error dialog, no change of mode -- still the default fresh project.
-    file_menu.expect_no_save_error()
-    file_menu.expect_blocks_mode()
+@pytest.mark.case("FT-12")
+@all_kinds
+def test_open_other_products_file(file_menu, site, kind):
+    """FT-12: another product's file shows "Unsupported project" and the
+    current work stays."""
+    other = site_by_name("iq" if site.key == "v5" else "v5").fixture(kind)
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.save("Mine")
+    file_menu.files.put(other.name, other.read_text(encoding="utf-8"))
+    file_menu.files.next_open(other.name)
+    file_menu.choose("Open")
+    file_menu.expect_message("Unsupported project")
+    file_menu.expect_message("different version of VEXcode")
+    file_menu.close_message()
+    file_menu.expect_saved_as("Mine")
+    file_menu.expect_content(content)
 
 
-def test_open_with_unsaved_changes_prompts_then_loads_requested_file(file_menu, site):
-    file_menu.add_unsaved_blocks_change()
+@pytest.mark.case("FT-13")
+@all_kinds
+def test_open_not_a_project(file_menu, kind):
+    """FT-13: a file with the right extension but other content shows
+    "Unsupported project"; the current work stays."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.save("Mine")
+    file = file_menu.file_name("Other Content")
+    file_menu.files.put(file, '{"not": "a real vexcode project"}')
+    file_menu.files.next_open(file)
+    file_menu.choose("Open")
+    file_menu.expect_message("Unsupported project")
+    file_menu.close_message()
+    file_menu.expect_saved_as("Mine")
+    file_menu.expect_content(content)
 
-    # A text project where the product has one (proves the mode switches
-    # too); blocks-only products (123) open their blocks fixture instead.
-    mode = site.text_languages[0] if site.text_languages else "blocks"
-    fixture = site.fixture(mode)
-    content = fixture.read_text(encoding="utf-8")
-    open_mock.set_file(file_menu.page, fixture.name, content)
 
-    dialog = file_menu.open_project()
-    assert dialog is not None, (
-        "Expected the Save/Discard prompt since the current project has "
-        "unsaved changes"
-    )
+@pytest.mark.case("FT-43")
+@all_kinds
+@pytest.mark.parametrize("damage", ["empty", "cut", "text-file"])
+def test_open_damaged_file(file_menu, site, kind, damage):
+    """FT-43: an empty file, half a project and a .txt note show "might be
+    corrupt"; the current work stays."""
+    good = site.fixture(kind).read_text(encoding="utf-8")
+    file, text = {"empty": ("Empty" + site.extensions[kind], ""),
+                  "cut": ("Half" + site.extensions[kind], good[:len(good) // 2]),
+                  "text-file": ("Notes.txt", "hello")}[damage]
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.save("Mine")
+    file_menu.files.put(file, text)
+    file_menu.files.next_open(file)
+    file_menu.choose("Open")
+    file_menu.expect_message(file_menu.CORRUPT)
+    file_menu.close_message()
+    file_menu.expect_saved_as("Mine")
+    file_menu.expect_content(content)
 
-    dialog.discard()
 
-    file_menu.expect_project_opened(fixture.stem, mode)
-    file_menu.expect_content_matches_fixture(content, mode)
+@pytest.mark.case("FT-44")
+@all_kinds
+@pytest.mark.parametrize("ending", ["txt", "CAPITALS", "other-type"])
+def test_open_good_project_with_wrong_extension(file_menu, site, kind, ending):
+    """FT-44: a good project whose file extension is wrong still opens as
+    what it is."""
+    other = next((e for k, e in site.extensions.items() if k != kind), ".other")
+    extension = {"txt": ".txt", "CAPITALS": site.extensions[kind].upper(), "other-type": other}[ending]
+    file_menu.start(kind)
+    file_menu.files.put("Renamed" + extension, site.fixture(kind).read_text(encoding="utf-8"))
+    file_menu.files.next_open("Renamed" + extension)
+    content = file_menu.file_content("Renamed" + extension)
+    file_menu.choose("Open")
+    file_menu.expect_opened("Renamed", content, kind)
+
+
+@pytest.mark.case("FT-14")
+@all_kinds
+def test_cancel_open(file_menu, kind):
+    """FT-14: cancelling the open window leaves the saved project as it was."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    file_menu.save("Mine")
+    file_menu.choose("Open")
+    file_menu.expect_open_windows(1)
+    file_menu.expect_saved_as("Mine")
+    file_menu.expect_content(content)
+
+
+@pytest.mark.case("FT-15")
+@all_kinds
+def test_change_an_opened_file(file_menu, site, kind):
+    """FT-15: a change to an opened project is saved in that same file,
+    without a save window."""
+    file_menu.start(kind)
+    name, sample = file_menu.have_file(kind)
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, sample, kind)
+    content = file_menu.edit()
+    assert content != sample
+    if kind == "blocks":
+        file_menu.write_now()       # by itself it takes about a minute: FT-06 covers that
+    file_menu.expect_file(name + site.extensions[kind], content, 15)
+    file_menu.expect_save_windows(0)
+
+
+@pytest.mark.case("FT-41")
+@all_kinds
+def test_devices_and_slot_are_kept(file_menu, site, kind):
+    """FT-41: the project's devices and its slot are saved with it. A new
+    project is back in slot 1."""
+    file_menu.start(kind)
+    name, sample = file_menu.have_file(kind)
+    file = name + site.extensions[kind]
+    devices = file_menu.files.project(file)["robotConfig"]
+    file_menu.choose("Open")
+    file_menu.expect_opened(name, sample, kind)
+    if site.has_slots:
+        file_menu.choose_slot(3)
+    copy = file_menu.save_as("With Devices")
+    saved = file_menu.files.project(copy)
+    assert saved["robotConfig"] == devices, "The devices changed"
+    if site.has_slots:
+        assert saved["slot"] == 2, f"Slot 3 is stored as 2, got {saved['slot']}"
+        file_menu.new_project(kind)
+        file_menu.answer_new_project(kind)
+        assert file_menu.current_slot() == 1
+        file_menu.files.next_open(copy)
+        file_menu.choose("Open")
+        file_menu.expect_opened("With Devices", sample, kind)
+        assert file_menu.current_slot() == 3
+
+
+@pytest.mark.case("FT-42")
+@text_kinds
+def test_open_5000_lines(file_menu, site, kind):
+    """FT-42: a project with 5,000 extra lines opens complete and saves changes."""
+    project = json.loads(site.fixture(kind).read_text(encoding="utf-8"))
+    comment = {"python": "#", "cpp": "//"}[kind]
+    project["textContent"] += "\n" + "\n".join(f"{comment} line {i}" for i in range(1, 5001))
+    file = "Long Project" + site.extensions[kind]
+    file_menu.start(kind)
+    file_menu.files.put(file, json.dumps(project))
+    file_menu.files.next_open(file)
+    content = file_menu.file_content(file)
+    file_menu.choose("Open")
+    file_menu.expect_opened("Long Project", content, kind)
+    content = file_menu.edit()
+    file_menu.write_now()
+    file_menu.expect_file(file, content)

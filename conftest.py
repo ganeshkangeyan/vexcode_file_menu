@@ -1,27 +1,31 @@
 """
-Shared pytest fixtures for the VEXcode V5 regression suite.
+Shared fixtures for the VEXcode File menu suite.
 
-Run mode: headed Chromium by default (per team preference, so runs against
-prod can be watched/debugged). Override with `pytest --headless` if you add
-that flag later, or just flip `headless=True` below for CI.
+Headed Chromium by default (Cloudflare in front of the VEXcode sites blocks
+headless Chrome -- see README). The same tests run on every product
+(--base-url, or --sites for several) and on every project type: Blocks,
+Python, C++.
 
-Multi-site support: VEX's various web IDEs (VEXcode V5, and other products
-built on the same component library -- same "vcj" class-prefixed buttons,
-same modal structure, etc.) share this File menu design. Rather than forking
-this suite per product, the *same* tests can run against any number of
-sites via --sites / VEX_SITES -- see pytest_generate_tests() below. Nothing
-in pages/ or tests/ is specific to codev5.vex.com; the only hardcoded URL in
-this repo is the single-site default in pytest.ini, which --sites overrides.
+Which tests run:  -m <area>, --project=blocks|python|cpp, --cases / --skip-cases.
+
+One VEXcode tab is shared by the tests of a run, because loading the site
+takes longer than most tests. file_menu.start(...) gives every test an
+untouched project, no files and an empty Open Recent list. After a failed
+test, and for tests marked fresh_page, a new browser profile is opened.
 """
 import base64
 import os
-import time
 
 import pytest
 
-from pages import open_mock, save_mock
+from kinds import KINDS
+from pages.base_page import BasePage
+from pages.browser_files import BrowserFiles
 from pages.file_menu_page import FileMenuPage
 from sites import SiteConfig, site_for_url
+
+# The live Feedback server. A browser switch, so no test can ever reach it.
+BLOCK_FEEDBACK_SERVER = "--host-resolver-rules=MAP *feedback*.vexcode.cloud ~NOTFOUND"
 
 
 # --- Browser / context configuration -----------------------------------
@@ -37,49 +41,23 @@ def browser_type_launch_args(browser_type_launch_args, pytestconfig):
     slow_mo = pytestconfig.getoption("--slowmo") or int(os.environ.get("VEX_SLOWMO", 500))
     # Headed by default; VEX_HEADLESS=1 runs headless (e.g. Jenkins/CI).
     headless = os.environ.get("VEX_HEADLESS", "0").lower() in ("1", "true", "yes")
+    BasePage.watching = slow_mo > 50     # highlights and pauses only help a person
     return {
         **browser_type_launch_args,
         "headless": headless,
         "slow_mo": slow_mo,  # ms pause before every Playwright action -- see --slowmo
+        "args": [*browser_type_launch_args.get("args", []), BLOCK_FEEDBACK_SERVER],
     }
 
 
 @pytest.fixture(scope="session")
-def browser_context_args(browser_context_args, browser_name):
-    args = {
-        **browser_context_args,
-        "viewport": {"width": 1600, "height": 900},
-    }
-    # Confirmed live (2026-08-25): granting "clipboard-read"/"clipboard-write"
-    # via context permissions is Chromium-only in Playwright -- Firefox
-    # hard-errors the WHOLE context creation with "Unknown permission:
-    # clipboard-read", which would otherwise break every single test on
-    # Firefox, not just the clipboard-using ones. Edge runs on the Chromium
-    # engine (launched via --browser=chromium --browser-channel=msedge), so
-    # browser_name is still "chromium" there and this still applies.
-    #
-    # Needed (on Chromium) for FileMenuPage.get_editor_full_text() -- it
-    # reads the Monaco editor's exact content via Ctrl+A/Ctrl+C + a real
-    # navigator.clipboard.readText() call (Monaco virtualizes its DOM, so
-    # only currently-scrolled-into-view lines exist as text nodes; this is
-    # the only reliable way to get the FULL content back to verify File >
-    # Open loaded the exact right file, not just a visible fragment of it).
-    if browser_name == "chromium":
-        args["permissions"] = ["clipboard-read", "clipboard-write"]
-    return args
+def browser_context_args(browser_context_args):
+    return {**browser_context_args, "viewport": {"width": 1600, "height": 900}}
 
 
 # --- CLI / env options ---------------------------------------------------
 
 def pytest_addoption(parser):
-    parser.addoption(
-        "--project-name",
-        action="store",
-        default=None,
-        help="Base filename (without extension) to use when tests exercise "
-             "File > Save. Falls back to VEX_PROJECT_NAME env var, then a "
-             "timestamped default, so runs never collide on a hardcoded name.",
-    )
     parser.addoption(
         "--sites",
         action="store",
@@ -104,21 +82,41 @@ def pytest_addoption(parser):
              "hosts and their subdomains (staging.codev5.vex.com) are "
              "recognised automatically.",
     )
-
-
-@pytest.fixture
-def project_name(request) -> str:
-    """Dynamic base filename for Save flows -- see save_mock.py.
-
-    Priority: --project-name CLI flag > VEX_PROJECT_NAME env var > a
-    timestamped default. Same value is reused across Blocks/Python/C++
-    tests within a run; each test appends its own extension.
-    """
-    return (
-        request.config.getoption("--project-name")
-        or os.environ.get("VEX_PROJECT_NAME")
-        or f"regression_{int(time.time())}"
+    parser.addoption(
+        "--project", action="store", default=None,
+        help="Project types to test: blocks, python, cpp or a comma list. Falls back to "
+             "VEX_PROJECT. A test that goes from one type to another counts as the type it starts in.",
     )
+    parser.addoption(
+        "--cases", action="store", default=None,
+        help="Run only these case IDs, e.g. FT-05,FT-09a (see TEST_CASES.md). Falls back to VEX_CASES.",
+    )
+    parser.addoption(
+        "--skip-cases", action="store", default=None,
+        help="Leave these case IDs out. Falls back to VEX_SKIP_CASES.",
+    )
+
+
+def _list_option(config, name: str) -> list:
+    raw = config.getoption(f"--{name}") or os.environ.get("VEX_" + name.upper().replace("-", "_")) or ""
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def pytest_collection_modifyitems(config, items):
+    kinds = [k.lower() for k in _list_option(config, "project") if k.lower() != "all"]
+    only = {c.upper() for c in _list_option(config, "cases")}
+    skip = {c.upper() for c in _list_option(config, "skip-cases")}
+    if set(kinds) - set(KINDS):
+        raise pytest.UsageError(f"--project: use {', '.join(KINDS)} -- not {', '.join(set(kinds) - set(KINDS))}")
+    ids = {item: {c.upper() for m in item.iter_markers("case") for c in m.args} for item in items}
+    unknown = (only | skip) - set().union(*ids.values()) if items else set()
+    if unknown:
+        raise pytest.UsageError(f"No test has the case ID {', '.join(sorted(unknown))} (see TEST_CASES.md)")
+    keep = [i for i in items
+            if (not kinds or any(i.get_closest_marker(k) for k in kinds))
+            and (not only or ids[i] & only) and not ids[i] & skip]
+    config.hook.pytest_deselected(items=[i for i in items if i not in set(keep)])
+    items[:] = keep
 
 
 def _requested_sites(config) -> list:
@@ -140,7 +138,7 @@ def pytest_generate_tests(metafunc):
         return
     sites = _requested_sites(metafunc.config)
     if len(sites) > 1:
-        metafunc.parametrize("base_url", sites)
+        metafunc.parametrize("base_url", sites, scope="session")
 
 
 # --- App-specific fixtures ------------------------------------------------
@@ -157,47 +155,94 @@ def site(base_url, pytestconfig) -> SiteConfig:
 def _site_has(site: SiteConfig, feature: str) -> bool:
     if feature == "language_dialog":
         return site.language_dialog
-    if feature == "text":
-        return bool(site.text_languages)
-    if feature.startswith("examples_tab:"):
-        return feature.split(":", 1)[1] in site.example_categories
+    if feature == "arm":
+        return bool(site.arm_extensions)
+    if feature == "slots":
+        return site.has_slots
     return site.supports(feature)  # "blocks" / "python" / "cpp"
 
 
 @pytest.fixture(autouse=True)
-def _skip_unsupported_features(request):
-    """`@pytest.mark.requires("cpp")` etc. skips a test on sites that don't
-    have that feature (e.g. C++ on VEXcode GO, any text project on 123),
-    so the report shows "skipped -- not on this product" instead of a
-    misleading failure."""
-    markers = list(request.node.iter_markers("requires"))
-    if not markers or "base_url" not in request.fixturenames:
+def _apply_markers(request):
+    """requires(...) skips a test on products without that feature.
+    known_bug(...) marks a problem reported to VEX: the test is expected to
+    fail, and the run turns red when it starts to pass (the bug is fixed)."""
+    if "base_url" not in request.fixturenames:
         return
-    site = request.getfixturevalue("site")
-    for m in markers:
+    node, site = request.node, request.getfixturevalue("site")
+    for m in node.iter_markers("requires"):
         for feature in m.args:
             if not _site_has(site, feature):
-                pytest.skip(f"{site.product} has no {feature!r}")
+                pytest.skip(f"{site.product} has no {feature}")
+    for m in node.iter_markers("known_bug"):
+        node.add_marker(pytest.mark.xfail(reason=m.args[0], strict=True, raises=AssertionError))
+
+
+@pytest.fixture(scope="session")
+def _shared_pages():
+    pages = {}      # base_url -> FileMenuPage
+    yield pages
+    for fm in pages.values():
+        _close(fm)
+
+
+@pytest.fixture(scope="session")
+def _noted() -> set:
+    return set()        # sites whose version is already in the report
+
+
+def _close(fm):
+    try:
+        fm.page.context.close()
+    except Exception:
+        pass    # already closed or crashed
+
+
+def _open_vexcode(browser, context_args, base_url, site) -> FileMenuPage:
+    page = browser.new_context(**context_args).new_page()
+    page.set_default_timeout(15000)
+    try:
+        BrowserFiles.install(page)              # before goto
+        page.goto(base_url, timeout=60000)      # heavy apps: 30 s is not always enough
+        fm = FileMenuPage(page, site)
+        fm.wait_until_loaded()
+        fm.close_startup_whats_new()
+        return fm
+    except Exception:
+        page.context.close()
+        raise
+
+
+
+def _note_version(record, site, page):
+    """The VEXcode version under test, for the JUnit report."""
+    version = page.evaluate("() => Object.entries(localStorage).find(([k]) => /version$/i.test(k))?.[1] || ''")
+    record("vexcode_version", f"{site.key} {version}")
 
 
 @pytest.fixture
-def file_menu(page, site) -> FileMenuPage:
-    """
-    Installs the native Save- and Open-dialog mocks, navigates to the
-    target site (whichever `base_url` resolved to -- see
-    pytest_generate_tests above), and returns a FileMenuPage ready to use.
-    Each test gets a fresh `page` (new browser context) from
-    pytest-playwright, so there's no cross-test state leakage.
-    """
-    save_mock.install(page)  # must happen BEFORE goto -- see pages/save_mock.py
-    open_mock.install(page)  # ditto -- see pages/open_mock.py
-    # 60s, not Playwright's default 30s: these are heavy apps, and a busy
-    # machine (several sites in parallel) regularly needed more than 30s
-    # just to load -- confirmed 2026-10-24.
-    page.goto("/", timeout=60000)
-    fmp = FileMenuPage(page, site)
-    fmp.wait_until_loaded()
-    return fmp
+def file_menu(request, browser, browser_context_args, base_url, site, _shared_pages, _noted,
+              record_testsuite_property) -> FileMenuPage:
+    """VEXcode, ready for file_menu.start("blocks" / "python" / "cpp")."""
+    own_page = request.node.get_closest_marker("fresh_page") or os.environ.get("VEX_FRESH_PAGE") == "1"
+    fm = None if own_page else _shared_pages.pop(base_url, None)
+    if fm is not None:
+        try:
+            fm.close_everything()
+        except Exception:
+            _close(fm)
+            fm = None
+    if fm is None:
+        fm = _open_vexcode(browser, browser_context_args, base_url, site)
+        if base_url not in _noted:
+            _noted.add(base_url)
+            _note_version(record_testsuite_property, site, fm.page)
+    request.node.file_menu = fm
+    yield fm
+    if own_page or getattr(request.node, "failed", True) or fm.page.is_closed():
+        _close(fm)
+    else:
+        _shared_pages[base_url] = fm
 
 
 # --- Screenshot-on-failure for the pytest-html report ----------------------
@@ -210,13 +255,12 @@ def pytest_runtest_makereport(item, call):
 
     Fires for the setup and "call" phases (fixture setup, e.g. the site
     loading, and the test body -- not teardown) and only when they failed -- a passing test gets no
-    screenshot, keeping the report small. Reads the `page` fixture straight
-    out of the failed test's own funcargs, so this works for every test
-    using the `file_menu`/`page` fixtures without each test needing to do
-    anything itself.
+    screenshot, keeping the report small.
     """
     outcome = yield
     report = outcome.get_result()
+    if report.when == "call":
+        item.failed = call.excinfo is not None      # the file_menu fixture then drops this page
 
     # Setup too: a site that never finished loading (slow, or a Cloudflare
     # check page) fails in the file_menu fixture, and the picture is the
@@ -224,9 +268,10 @@ def pytest_runtest_makereport(item, call):
     if report.when not in ("setup", "call") or not report.failed:
         return
 
-    page = item.funcargs.get("page")
-    if page is None:
+    fm = getattr(item, "file_menu", None)
+    if fm is None:
         return
+    page = fm.page
 
     pytest_html = item.config.pluginmanager.getplugin("html")
     if pytest_html is None:

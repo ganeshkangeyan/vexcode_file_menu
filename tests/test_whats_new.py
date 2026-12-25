@@ -1,30 +1,25 @@
-"""
-Regression tests: File > What's New.
-
-Confirmed test plan (live-verified against the real app, 2026-08-23):
-
-  1. File > What's New opens a panel centered on screen (.whatsnew_window,
-     inside a .vca_lightbox modal wrapper).
-  2. The panel's title contains "What's New" -- the real full title is
-     "VEXcode V5 - What's New", but per the confirmed scope we only assert
-     the substring, not the dynamic changelog content below it.
-  3. Clicking Close closes the panel.
-
-Note: this is the exact same dialog the app can also auto-show on load
-(gated by a v5version localStorage flag) -- see
-BasePage.auto_dismiss_whats_new(), which every test already relies on via
-wait_until_loaded() to keep that auto-popup from blocking interactions.
-This test triggers it deliberately via the menu instead, so
-open_whats_new() switches the auto-close off first.
-"""
+"""File > What's New. The same window also opens by itself in a new browser
+profile; the suite closes that one (BasePage.auto_dismiss_whats_new)."""
 import pytest
+
+from kinds import all_kinds
 
 pytestmark = pytest.mark.whats_new
 
 
-def test_whats_new_opens_with_title_and_closes(file_menu):
-    dialog = file_menu.open_whats_new()
-
-    dialog.expect_title_contains_whats_new()
-
-    dialog.close()
+@pytest.mark.case("FT-20")
+@pytest.mark.fresh_page("switches off the automatic closing of What's New")
+@all_kinds
+def test_whats_new(file_menu, site, kind):
+    """FT-20: What's New shows this product's name and some news, closes with
+    Close, and the unsaved work is still there."""
+    file_menu.start(kind)
+    content = file_menu.edit()
+    window = file_menu.open_whats_new()
+    window.expect_title_contains_whats_new()
+    text = window.root.inner_text()
+    assert site.product in text, f"Expected {site.product!r} in the title: {text[:100]!r}"
+    news = [line for line in text.split("\n") if line.strip() and "What's New" not in line and line != "Close"]
+    assert news, f"No news in the window: {text!r}"
+    window.close()
+    file_menu.expect_unsaved(content)

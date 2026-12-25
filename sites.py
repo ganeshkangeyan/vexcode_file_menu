@@ -3,13 +3,11 @@ Per-site settings for every VEXcode web product this suite runs against.
 
 The tests and page objects are shared across all sites -- the File menu
 works the same way everywhere. Only the *data* differs between products
-(file extensions, which text languages exist, the Open Examples catalog,
-etc.), and that data lives here, one SiteConfig per site.
+(file extensions, which text languages exist, the File menu items, etc.), and that data lives here, one SiteConfig per site.
 
 Every value below was captured from the live site (2026-10-24) by driving
 the real app with the suite's own Save/Open mocks -- e.g. extensions are
-the `suggestedName` the app itself passed to showSaveFilePicker(), example
-counts are the real number of cards per category tab.
+the `suggestedName` the app itself passed to showSaveFilePicker().
 
 Adding a new site = add one SiteConfig entry + capture its fixture files
 with tools/capture_fixtures.py. No test code changes needed.
@@ -39,15 +37,17 @@ class SiteConfig:
     # Text that must appear in a fresh project's boilerplate, per language.
     text_markers: dict = field(default_factory=dict)
 
-    # --- Open Examples ---
-    example_categories: tuple = ()
-    example_count: int = 0
+    # File > New ... > 6-Axis Arm (EXP only): its own file types.
+    arm_extensions: dict = field(default_factory=dict)
+
+    # File menu, in order.
+    menu_items: tuple = ("New Blocks Project", "New Text Project", "Open", "Open Recent", "Open Examples",
+                         "Save", "Save As", "What's New", "About")
+    has_slots: bool = True         # a Slot button in the toolbar (projects remember their slot)
 
     # --- Fixture files (real projects exported from the app) ---
-    # mode -> filename for the File > Open tests, plus 6 distinct files
-    # (oldest first) for the Open Recent "keep last 5" test.
+    # mode -> filename for the File > Open tests.
     open_fixtures: dict = field(default_factory=dict)
-    recent_fixtures: tuple = ()
 
     # ---------------------------------------------------------------
     @property
@@ -70,14 +70,10 @@ class SiteConfig:
     def fixture(self, mode: str) -> Path:
         return self.fixtures_dir / self.open_fixtures[mode]
 
-    def recent_fixture_paths(self) -> list:
-        return [self.fixtures_dir / name for name in self.recent_fixtures]
-
-    @property
-    def examples_baseline_path(self) -> Path:
-        """Every Open Examples tab and project name, recorded from
-        production by tools/capture_examples.py."""
-        return self.fixtures_dir / "examples.json"
+    def examples_baseline_path(self, kind: str = "blocks") -> Path:
+        """Every Open Examples tab and project name for one project type,
+        recorded from production by tools/capture_examples.py."""
+        return self.fixtures_dir / ("examples.json" if kind == "blocks" else f"examples.{kind}.json")
 
 
 PY_VEX = "from vex import *"
@@ -89,70 +85,42 @@ SITES = {
         product="VEXcode V5",
         extensions={"blocks": ".v5blocks", "python": ".v5python", "cpp": ".v5cpp"},
         text_markers={"python": PY_VEX, "cpp": CPP_VEX},
-        example_categories=(
-            "All", "Templates", "Motion", "Drivetrain", "Looks", "Magnet", "Arm",
-            "Events", "Control", "Sensing", "Operators", "Variables", "My Blocks",
-        ),
-        example_count=94,
         open_fixtures={
             "blocks": "Printing Lines and Shapes.v5blocks",
             "python": "Changing Velocities.v5python",
             "cpp": "Complex Decisions (AND OR NOT).v5cpp",
         },
-        recent_fixtures=(
-            "Printing Lines and Shapes.v5blocks",
-            "Changing Velocities.v5python",
-            "Complex Decisions (AND OR NOT).v5cpp",
-            "Exampleproject3.v5blocks",
-            "Printing Text.v5blocks",
-            "Using Sensors and Loops.v5blocks",
-        ),
     ),
     "code123.vex.com": SiteConfig(
         key="123",
         product="VEXcode 123",
         extensions={"blocks": ".123blocks"},  # blocks only -- no New Text Project
+        menu_items=("New Blocks Project", "Open", "Open Recent", "Open Examples",
+                    "Save", "Save As", "What's New", "About"),
+        has_slots=False,
         language_dialog=False,
-        example_categories=(
-            "All", "Drivetrain", "Looks", "Sound", "Actions", "Events", "Control",
-            "Sensing", "Operators", "Variables", "My Blocks",
-        ),
-        example_count=17,
     ),
     "codego.vex.com": SiteConfig(
         key="go",
         product="VEXcode GO",
         extensions={"blocks": ".goblocks", "python": ".gopython"},
         language_dialog=False,  # New Text Project goes straight to Python
+        has_slots=False,
         text_markers={"python": "from go import *"},
-        example_categories=(
-            "All", "Templates", "Motion", "Drivetrain", "Magnet", "Looks", "Events",
-            "Control", "Sensing", "Operators", "Variables", "My Blocks",
-        ),
-        example_count=26,
     ),
     "codeexp.vex.com": SiteConfig(
         key="exp",
         product="VEXcode EXP",
         extensions={"blocks": ".expblocks", "python": ".exppython", "cpp": ".expcpp"},
         project_type_choice="EXP Brain",
+        arm_extensions={"blocks": ".cteblocks", "python": ".ctepython"},   # no C++ for the arm
         text_markers={"python": PY_VEX, "cpp": CPP_VEX},
-        example_categories=(
-            "All", "Templates", "Motion", "Drivetrain", "Looks", "Sound", "Magnet",
-            "Arm", "Events", "Control", "Sensing", "Operators", "Variables", "My Blocks",
-        ),
-        example_count=80,
     ),
     "codeiq.vex.com": SiteConfig(
         key="iq",
         product="VEXcode IQ",
         extensions={"blocks": ".iqblocks", "python": ".iqpython", "cpp": ".iqcpp"},
         text_markers={"python": PY_VEX, "cpp": CPP_VEX},
-        example_categories=(
-            "All", "Templates", "Motion", "Drivetrain", "Looks", "Sound", "Events",
-            "Control", "Sensing", "Operators", "Variables", "My Blocks",
-        ),
-        example_count=75,
     ),
 }
 
@@ -169,7 +137,7 @@ def _with_captured_fixtures(cfg: SiteConfig) -> SiteConfig:
     import json
     from dataclasses import replace
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    return replace(cfg, open_fixtures=data["open"], recent_fixtures=tuple(data["recent"]))
+    return replace(cfg, open_fixtures=data["open"])
 
 
 def site_by_name(name: str) -> SiteConfig:
