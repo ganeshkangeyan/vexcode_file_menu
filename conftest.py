@@ -18,6 +18,7 @@ import os
 
 import pytest
 
+import sign_in
 from kinds import KINDS
 from pages.base_page import BasePage
 from pages.browser_files import BrowserFiles
@@ -201,11 +202,11 @@ def _close(fm):
 
 
 def _open_vexcode(browser, context_args, base_url, site) -> FileMenuPage:
-    page = browser.new_context(**context_args).new_page()
+    page = browser.new_context(**context_args, **sign_in.context_args(base_url)).new_page()
     page.set_default_timeout(15000)
     try:
         BrowserFiles.install(page)              # before goto
-        page.goto(base_url, timeout=60000)      # heavy apps: 30 s is not always enough
+        sign_in.open_page(page, base_url)
         fm = FileMenuPage(page, site)
         fm.wait_until_loaded()
         fm.close_startup_whats_new()
