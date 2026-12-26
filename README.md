@@ -71,6 +71,13 @@ VEX_SITE=iq pytest --base-url=http://10.0.0.5:8080/
 Without it, an unrecognised URL stops the run straight away with a message
 saying to pass `--site`.
 
+**A test site that asks for a username and password** (such as `https://test-codeexp.vex.com/`): create `vexcode_test_sites.env` in your user folder (`C:\Users\<you>\`) with the two lines below. Runs from a terminal and from Jenkins on the same account use it. Never put it in Git.
+
+```
+VEX_SITE_USER=
+VEX_SITE_PASSWORD=
+```
+
 ### Are the test build's examples the same as production?
 
 Case FT-17 opens File > Open Examples on the build under test, reads every tab and every example name, and compares them with
