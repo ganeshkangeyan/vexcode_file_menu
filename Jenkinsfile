@@ -1,6 +1,6 @@
 // VEXcode File Menu regression suite.
 //
-// Scheduled: weekday nights, all five production sites, Chromium, every test.
+// No schedule: it runs only when someone starts it.
 // Manual ("Build with Parameters"): pick sites / a test-build URL / browser /
 // a marker subset. All the logic lives in tools/run_ci.py -- this file only
 // sets up Python and calls it.
@@ -23,12 +23,6 @@
 
 pipeline {
     agent { label 'vexcode-ui' }
-
-    triggers {
-        // Weekday nights around 1 AM (H spreads the exact minute). Scheduled
-        // builds use the parameter defaults below.
-        cron('H 1 * * 1-5')
-    }
 
     parameters {
         string(name: 'SITES', defaultValue: 'all',

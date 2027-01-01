@@ -225,7 +225,7 @@ The repo has a ready `Jenkinsfile`. It sets up Python and calls
 
 ### Build parameters
 
-| Parameter | Default (used by the nightly schedule) | Meaning |
+| Parameter | Default | Meaning |
 |---|---|---|
 | `SITES` | `all` | `all`, or a comma list of `v5, 123, go, exp, iq` |
 | `TEST_URL` | *(empty)* | A test-build URL to run instead of production. Set `SITES` to exactly that product. |
@@ -234,8 +234,8 @@ The repo has a ready `Jenkinsfile`. It sets up Python and calls
 | `PROJECT` | `all` | Project type: `blocks`, `python`, `cpp` |
 | `CASES` / `SKIP_CASES` | *(empty)* | Case IDs to run / to leave out, e.g. `FT-05,FT-09a` |
 
-The schedule is weekday nights around 1 AM (`cron('H 1 * * 1-5')`) with the
-defaults, so all five production sites in Chromium. The
+There is no schedule: it runs only when someone starts it. The defaults test
+all five production sites in Chromium. The
 Python and C++ tests of V5, IQ, EXP and GO take about 25 minutes (measured
 2026-12-24); the Blocks tests add 6 to 10 minutes per product (all five
 measured 2026-12-25).
@@ -275,7 +275,7 @@ measured 2026-12-25).
    branch `main`, script path `Jenkinsfile`. Add credentials if the repo is
    private.
 3. **Parameters.** Click *Build Now* once. Jenkins only learns the parameters
-   and the schedule from the Jenkinsfile after its first run, so that run
+   from the Jenkinsfile after its first run, so that run
    uses the defaults. *Build with Parameters* appears afterwards.
 
 Plugins used: Pipeline, Git, JUnit (all in Jenkins' suggested set).
